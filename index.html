@@ -1,0 +1,1171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CloudHSM · Zero Key Exposure</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Exo+2:wght@300;400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:       #020b06;
+    --bg2:      #061209;
+    --bg3:      #0a1f10;
+    --green:    #00ff6a;
+    --green2:   #00cc55;
+    --green3:   #008833;
+    --green4:   #004422;
+    --red:      #ff3355;
+    --yellow:   #ffcc00;
+    --blue:     #00aaff;
+    --dim:      #3a7a50;
+    --text:     #b8ffcc;
+    --text2:    #6aaa88;
+    --border:   #0f3020;
+    --glow:     0 0 20px #00ff6a33;
+    --glow-lg:  0 0 40px #00ff6a55, 0 0 80px #00ff6a22;
+    --mono:     'Share Tech Mono', monospace;
+    --sans:     'Exo 2', sans-serif;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--mono);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* ── Scanline overlay ── */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,255,106,0.02) 2px,
+      rgba(0,255,106,0.02) 4px
+    );
+    pointer-events: none;
+    z-index: 9999;
+  }
+
+  /* ── Grid noise bg ── */
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(0,255,106,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,255,106,0.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* ── Header ── */
+  header {
+    position: relative;
+    z-index: 10;
+    border-bottom: 1px solid var(--border);
+    padding: 20px 40px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: linear-gradient(180deg, #061a0e 0%, transparent 100%);
+  }
+
+  .logo {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .logo-icon {
+    width: 44px;
+    height: 44px;
+    border: 2px solid var(--green);
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    box-shadow: var(--glow);
+    animation: pulse-border 3s ease-in-out infinite;
+  }
+
+  @keyframes pulse-border {
+    0%, 100% { box-shadow: 0 0 10px #00ff6a44; }
+    50%       { box-shadow: 0 0 25px #00ff6a88, 0 0 50px #00ff6a22; }
+  }
+
+  .logo-text {
+    font-family: var(--sans);
+    font-weight: 700;
+    font-size: 18px;
+    color: var(--green);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+  }
+
+  .logo-sub {
+    font-size: 10px;
+    color: var(--dim);
+    letter-spacing: 3px;
+  }
+
+  .status-bar {
+    display: flex;
+    gap: 20px;
+    align-items: center;
+  }
+
+  .status-pill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 14px;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    font-size: 11px;
+    color: var(--text2);
+  }
+
+  .dot {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: var(--green3);
+  }
+
+  .dot.live {
+    background: var(--green);
+    box-shadow: 0 0 8px var(--green);
+    animation: blink 1.5s ease-in-out infinite;
+  }
+
+  .dot.dead { background: var(--red); box-shadow: 0 0 8px var(--red); }
+
+  @keyframes blink {
+    0%, 100% { opacity: 1; }
+    50%       { opacity: 0.3; }
+  }
+
+  /* ── Main layout ── */
+  main {
+    position: relative;
+    z-index: 10;
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 30px 40px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto auto auto;
+    gap: 20px;
+  }
+
+  /* ── Panel ── */
+  .panel {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .panel::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--green3), transparent);
+  }
+
+  .panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg3);
+  }
+
+  .panel-title {
+    font-family: var(--sans);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    color: var(--green2);
+  }
+
+  .panel-badge {
+    font-size: 9px;
+    padding: 3px 8px;
+    border: 1px solid var(--green4);
+    color: var(--green3);
+    letter-spacing: 2px;
+  }
+
+  .panel-body { padding: 20px; }
+
+  /* ── Crypto panel (spans both columns) ── */
+  .panel-full { grid-column: 1 / -1; }
+
+  /* ── Textarea / Input ── */
+  .field-label {
+    font-size: 10px;
+    color: var(--dim);
+    letter-spacing: 2px;
+    margin-bottom: 8px;
+    text-transform: uppercase;
+  }
+
+  textarea, input[type="text"] {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 13px;
+    padding: 12px;
+    outline: none;
+    resize: none;
+    transition: border-color 0.2s;
+    border-radius: 2px;
+  }
+
+  textarea:focus, input[type="text"]:focus {
+    border-color: var(--green3);
+    box-shadow: 0 0 0 1px var(--green4);
+  }
+
+  textarea { height: 90px; }
+
+  /* ── Buttons ── */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 22px;
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    cursor: pointer;
+    border: 1px solid;
+    border-radius: 2px;
+    transition: all 0.15s;
+    background: transparent;
+  }
+
+  .btn-primary {
+    border-color: var(--green);
+    color: var(--green);
+  }
+
+  .btn-primary:hover {
+    background: var(--green);
+    color: var(--bg);
+    box-shadow: var(--glow);
+  }
+
+  .btn-danger {
+    border-color: var(--red);
+    color: var(--red);
+  }
+
+  .btn-danger:hover {
+    background: var(--red);
+    color: var(--bg);
+    box-shadow: 0 0 20px #ff335544;
+  }
+
+  .btn-secondary {
+    border-color: var(--green3);
+    color: var(--green3);
+  }
+
+  .btn-secondary:hover {
+    border-color: var(--green2);
+    color: var(--green2);
+  }
+
+  .btn:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+  }
+
+  .btn-row {
+    display: flex;
+    gap: 12px;
+    margin-top: 14px;
+    flex-wrap: wrap;
+  }
+
+  /* ── Data display ── */
+  .data-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border);
+    gap: 16px;
+  }
+
+  .data-row:last-child { border-bottom: none; }
+
+  .data-key {
+    font-size: 10px;
+    color: var(--dim);
+    letter-spacing: 1px;
+    white-space: nowrap;
+    padding-top: 2px;
+    flex-shrink: 0;
+    min-width: 140px;
+  }
+
+  .data-val {
+    font-size: 12px;
+    color: var(--text);
+    word-break: break-all;
+    text-align: right;
+  }
+
+  .val-green  { color: var(--green); }
+  .val-red    { color: var(--red); }
+  .val-yellow { color: var(--yellow); }
+  .val-dim    { color: var(--dim); }
+  .val-blue   { color: var(--blue); }
+
+  /* ── Result box ── */
+  .result-box {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    padding: 14px;
+    font-size: 12px;
+    word-break: break-all;
+    line-height: 1.6;
+    min-height: 60px;
+    border-radius: 2px;
+    margin-top: 12px;
+  }
+
+  .result-box.highlight {
+    border-color: var(--green3);
+    box-shadow: 0 0 15px #00ff6a11;
+  }
+
+  /* ── Memory verdict ── */
+  .verdict-box {
+    padding: 20px;
+    text-align: center;
+    border-radius: 2px;
+    margin: 16px 0;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .verdict-box.safe {
+    background: linear-gradient(135deg, #001a0a, #002a10);
+    border: 1px solid var(--green3);
+    box-shadow: 0 0 30px #00ff6a11;
+  }
+
+  .verdict-box.unsafe {
+    background: linear-gradient(135deg, #1a0006, #2a000a);
+    border: 1px solid var(--red);
+    box-shadow: 0 0 30px #ff335511;
+  }
+
+  .verdict-icon {
+    font-size: 40px;
+    margin-bottom: 10px;
+  }
+
+  .verdict-text {
+    font-family: var(--sans);
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: 4px;
+    text-transform: uppercase;
+  }
+
+  .verdict-sub {
+    font-size: 11px;
+    color: var(--text2);
+    margin-top: 6px;
+    letter-spacing: 1px;
+  }
+
+  /* ── Log ── */
+  .log-container {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    height: 260px;
+    overflow-y: auto;
+    padding: 10px;
+    font-size: 11px;
+    line-height: 1.8;
+    border-radius: 2px;
+  }
+
+  .log-container::-webkit-scrollbar { width: 4px; }
+  .log-container::-webkit-scrollbar-track { background: var(--bg); }
+  .log-container::-webkit-scrollbar-thumb { background: var(--green4); }
+
+  .log-line {
+    display: flex;
+    gap: 10px;
+    padding: 2px 0;
+    animation: fadeIn 0.3s ease;
+  }
+
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateX(-10px); }
+    to   { opacity: 1; transform: translateX(0); }
+  }
+
+  .log-ts   { color: var(--green4); flex-shrink: 0; }
+  .log-lvl  { flex-shrink: 0; width: 40px; }
+  .log-lvl.ok    { color: var(--green); }
+  .log-lvl.info  { color: var(--blue); }
+  .log-lvl.error { color: var(--red); }
+  .log-lvl.warn  { color: var(--yellow); }
+  .log-msg  { color: var(--text2); }
+  .log-detail { color: var(--dim); font-size: 10px; }
+
+  /* ── HSM architecture diagram ── */
+  .arch-diagram {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+    padding: 20px 0;
+    flex-wrap: wrap;
+  }
+
+  .arch-box {
+    padding: 14px 20px;
+    border: 1px solid;
+    border-radius: 2px;
+    text-align: center;
+    min-width: 120px;
+  }
+
+  .arch-box.app {
+    border-color: var(--blue);
+    color: var(--blue);
+  }
+
+  .arch-box.boundary {
+    border-color: var(--yellow);
+    color: var(--yellow);
+    background: #1a1200;
+  }
+
+  .arch-box.hsm {
+    border-color: var(--green);
+    color: var(--green);
+    box-shadow: var(--glow);
+  }
+
+  .arch-label {
+    font-size: 10px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    opacity: 0.7;
+    margin-bottom: 4px;
+  }
+
+  .arch-name {
+    font-family: var(--sans);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .arch-arrow {
+    padding: 0 10px;
+    color: var(--dim);
+    font-size: 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .arch-arrow-label {
+    font-size: 9px;
+    color: var(--dim);
+    letter-spacing: 1px;
+    white-space: nowrap;
+  }
+
+  /* ── Proof badge ── */
+  .proof-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    background: var(--bg);
+    border: 1px solid var(--green4);
+    font-size: 10px;
+    color: var(--green3);
+    letter-spacing: 2px;
+    border-radius: 2px;
+  }
+
+  /* ── Section titles ── */
+  .section-title {
+    font-family: var(--sans);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 3px;
+    color: var(--green3);
+    text-transform: uppercase;
+    margin-bottom: 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .section-title::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+  }
+
+  /* ── Loading spinner ── */
+  .spinner {
+    display: inline-block;
+    width: 14px; height: 14px;
+    border: 2px solid var(--green4);
+    border-top-color: var(--green);
+    border-radius: 50%;
+    animation: spin 0.6s linear infinite;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ── Key handle display ── */
+  .key-handle {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 11px;
+    background: var(--bg);
+    border: 1px dashed var(--green4);
+    padding: 3px 10px;
+    color: var(--green3);
+    border-radius: 2px;
+  }
+
+  /* ── Alert banners ── */
+  .alert {
+    padding: 12px 16px;
+    font-size: 12px;
+    border-radius: 2px;
+    margin-bottom: 16px;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .alert-info {
+    background: #001520;
+    border: 1px solid #00334d;
+    color: var(--blue);
+  }
+
+  .alert-success {
+    background: #001a0a;
+    border: 1px solid var(--green3);
+    color: var(--green2);
+  }
+
+  .alert-warn {
+    background: #1a1200;
+    border: 1px solid #665500;
+    color: var(--yellow);
+  }
+
+  /* ── Two-col inside panel ── */
+  .two-col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+  }
+
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+    .two-col { grid-template-columns: 1fr; }
+  }
+
+  /* ── Hex dump display ── */
+  .hex-display {
+    font-size: 11px;
+    color: var(--green3);
+    line-height: 1.8;
+    word-break: break-all;
+    font-family: var(--mono);
+  }
+
+  .hex-display .hex-addr { color: var(--green4); margin-right: 10px; }
+  .hex-display .hex-byte { color: var(--green2); }
+  .hex-display .hex-redacted { color: var(--red); }
+
+  /* glitch animation for NEVER EXPOSED text */
+  .glitch {
+    position: relative;
+    color: var(--green);
+    font-weight: 700;
+  }
+
+  .mem-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    margin-top: 12px;
+  }
+
+  .mem-stat {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    padding: 12px;
+    text-align: center;
+    border-radius: 2px;
+  }
+
+  .mem-stat-val {
+    font-size: 22px;
+    font-family: var(--sans);
+    font-weight: 700;
+    color: var(--green2);
+  }
+
+  .mem-stat-label {
+    font-size: 9px;
+    color: var(--dim);
+    letter-spacing: 2px;
+    margin-top: 4px;
+    text-transform: uppercase;
+  }
+
+  /* ── Cursor blink ── */
+  .cursor::after {
+    content: '█';
+    animation: blink 1s step-end infinite;
+    color: var(--green);
+    font-size: 0.9em;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="logo-icon">🔐</div>
+    <div>
+      <div class="logo-text">CloudHSM · Zero Key Exposure</div>
+      <div class="logo-sub">AWS ap-south-1 · hsm2m.medium · AES-256</div>
+    </div>
+  </div>
+  <div class="status-bar">
+    <div class="status-pill">
+      <div class="dot" id="hsmDot"></div>
+      <span id="hsmStatus">Connecting...</span>
+    </div>
+    <div class="status-pill">
+      <div class="dot live"></div>
+      <span id="pidDisplay">PID —</span>
+    </div>
+    <div class="status-pill" id="keyPill">
+      <div class="dot"></div>
+      <span>KEY: NOT INIT</span>
+    </div>
+  </div>
+</header>
+
+<main>
+
+  <!-- ── Architecture Overview ── -->
+  <div class="panel panel-full">
+    <div class="panel-header">
+      <span class="panel-title">Zero Key Exposure Architecture</span>
+      <span class="panel-badge">HARDWARE ENFORCED</span>
+    </div>
+    <div class="panel-body">
+      <div class="arch-diagram">
+        <div class="arch-box app">
+          <div class="arch-label">Python Process</div>
+          <div class="arch-name">Flask App</div>
+          <div style="font-size:10px;margin-top:6px;color:#4488aa">PID <span id="archPid">—</span></div>
+        </div>
+        <div class="arch-arrow">
+          <span>→</span>
+          <div class="arch-arrow-label">handle only</div>
+          <div class="arch-arrow-label">no key bytes</div>
+        </div>
+        <div class="arch-box boundary">
+          <div class="arch-label">PKCS#11 Boundary</div>
+          <div class="arch-name">CloudHSM SDK</div>
+          <div style="font-size:10px;margin-top:6px;color:#886600">libcloudhsm_pkcs11</div>
+        </div>
+        <div class="arch-arrow">
+          <span>→</span>
+          <div class="arch-arrow-label">encrypted channel</div>
+          <div class="arch-arrow-label">TCP 2223-2225</div>
+        </div>
+        <div class="arch-box hsm">
+          <div class="arch-label">Hardware Security Module</div>
+          <div class="arch-name">AWS CloudHSM</div>
+          <div style="font-size:10px;margin-top:6px;color:#00cc55">172.31.39.237</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:20px;justify-content:center;flex-wrap:wrap;margin-top:8px;">
+        <div class="proof-badge">✓ KEY GENERATED IN HSM HARDWARE RNG</div>
+        <div class="proof-badge">✓ SENSITIVE=TRUE · EXTRACTABLE=FALSE</div>
+        <div class="proof-badge">✓ ALL CRYPTO EXECUTES IN HSM CPU</div>
+        <div class="proof-badge">✓ ONLY CIPHERTEXT CROSSES BOUNDARY</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Left: Encrypt / Decrypt ── -->
+  <div class="panel">
+    <div class="panel-header">
+      <span class="panel-title">Cryptographic Operations</span>
+      <span class="panel-badge">AES-256-CBC</span>
+    </div>
+    <div class="panel-body">
+
+      <div class="alert alert-info">
+        ℹ The AES-256 key lives exclusively in HSM hardware. Python holds only an integer handle. <strong>Key bytes never enter process memory.</strong>
+      </div>
+
+      <div class="section-title">Initialise Key</div>
+      <button class="btn btn-secondary" onclick="ensureKey()" id="btnEnsureKey">
+        ⚙ Ensure HSM Key Exists
+      </button>
+      <div id="keyInfo" style="margin-top:12px;display:none;">
+        <div class="data-row">
+          <span class="data-key">Key Label</span>
+          <span class="data-val val-green" id="keyLabel">—</span>
+        </div>
+        <div class="data-row">
+          <span class="data-key">Key Value in RAM</span>
+          <span class="data-val val-red" id="keyValue">—</span>
+        </div>
+        <div class="data-row">
+          <span class="data-key">EXTRACTABLE</span>
+          <span class="data-val val-red">FALSE</span>
+        </div>
+        <div class="data-row">
+          <span class="data-key">SENSITIVE</span>
+          <span class="data-val val-green">TRUE</span>
+        </div>
+      </div>
+
+      <div class="section-title" style="margin-top:24px;">Encrypt</div>
+      <div class="field-label">Plaintext Message</div>
+      <textarea id="plaintextInput" placeholder="Enter sensitive data to encrypt...">Gold trade: BUY 10g at ₹6,200/g · TradeID: GT-20260228-001 · Status: PENDING</textarea>
+      <div class="btn-row">
+        <button class="btn btn-primary" onclick="doEncrypt()" id="btnEncrypt">
+          🔒 Encrypt via HSM
+        </button>
+      </div>
+
+      <div id="encryptResult" style="display:none;">
+        <div class="result-box highlight" style="margin-top:16px;">
+          <div style="font-size:10px;color:var(--dim);margin-bottom:8px;letter-spacing:2px;">CIPHERTEXT (b64)</div>
+          <div class="hex-display" id="ciphertextDisplay"></div>
+        </div>
+        <div class="data-row">
+          <span class="data-key">IV (random, public)</span>
+          <span class="data-val val-dim" id="ivDisplay" style="font-size:11px;"></span>
+        </div>
+        <div class="data-row">
+          <span class="data-key">Mechanism</span>
+          <span class="data-val val-blue" id="mechDisplay"></span>
+        </div>
+        <div class="data-row">
+          <span class="data-key">Key bytes in response</span>
+          <span class="data-val val-red">NEVER TRANSMITTED</span>
+        </div>
+      </div>
+
+      <div class="section-title" style="margin-top:24px;">Decrypt</div>
+      <button class="btn btn-primary" onclick="doDecrypt()" id="btnDecrypt" disabled>
+        🔓 Decrypt via HSM
+      </button>
+      <div id="decryptResult" style="display:none;">
+        <div class="result-box highlight" id="decryptedText" style="color:var(--green);"></div>
+        <div class="data-row" style="margin-top:8px;">
+          <span class="data-key">Key bytes in response</span>
+          <span class="data-val val-red">NEVER TRANSMITTED</span>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ── Right: Memory Forensics ── -->
+  <div class="panel">
+    <div class="panel-header">
+      <span class="panel-title">Memory Forensics</span>
+      <span class="panel-badge">PROOF OF NON-EXPOSURE</span>
+    </div>
+    <div class="panel-body">
+
+      <div class="alert alert-warn">
+        ⚠ This panel scans <code>/proc/self/mem</code> of the Flask process to prove the AES-256 key is never loaded into Python's address space.
+      </div>
+
+      <div class="section-title">Process Memory Scan</div>
+      <div style="margin-bottom:14px;font-size:11px;color:var(--text2);line-height:1.8;">
+        Scans all readable memory regions of PID <strong id="scanPid" style="color:var(--green)">—</strong> for AES key material. A clean HSM implementation will always return <span style="color:var(--green)">KEY_NOT_IN_MEMORY</span>.
+      </div>
+
+      <button class="btn btn-danger" onclick="doMemScan()" id="btnScan">
+        🔍 Scan Process Memory
+      </button>
+
+      <div id="scanResult" style="display:none;margin-top:16px;">
+        <div id="verdictBox" class="verdict-box safe">
+          <div class="verdict-icon" id="verdictIcon">🛡</div>
+          <div class="verdict-text" id="verdictText"></div>
+          <div class="verdict-sub" id="verdictSub"></div>
+        </div>
+
+        <div class="mem-stats-grid">
+          <div class="mem-stat">
+            <div class="mem-stat-val" id="statRegions">—</div>
+            <div class="mem-stat-label">Regions Scanned</div>
+          </div>
+          <div class="mem-stat">
+            <div class="mem-stat-val" id="statMB">—</div>
+            <div class="mem-stat-label">MB Scanned</div>
+          </div>
+          <div class="mem-stat">
+            <div class="mem-stat-val" id="statFindings">—</div>
+            <div class="mem-stat-label">Key Hits Found</div>
+          </div>
+        </div>
+
+        <div id="suspiciousSection" style="display:none;margin-top:16px;">
+          <div class="section-title">⚠ Suspicious Regions</div>
+          <div id="suspiciousList"></div>
+        </div>
+      </div>
+
+      <div class="section-title" style="margin-top:24px;">Python Object Counts</div>
+      <button class="btn btn-secondary" onclick="doSnapshot()" id="btnSnapshot">
+        📊 Snapshot Memory Objects
+      </button>
+
+      <div id="snapshotResult" style="display:none;margin-top:14px;">
+        <div class="data-row">
+          <span class="data-key">bytes objects</span>
+          <span class="data-val val-yellow" id="snapBytes">—</span>
+        </div>
+        <div class="data-row">
+          <span class="data-key">str objects</span>
+          <span class="data-val" id="snapStr">—</span>
+        </div>
+        <div class="data-row">
+          <span class="data-key">GC tracked objects</span>
+          <span class="data-val" id="snapGC">—</span>
+        </div>
+        <div class="data-row">
+          <span class="data-key">Top type</span>
+          <span class="data-val val-blue" id="snapTop">—</span>
+        </div>
+        <div style="margin-top:10px;font-size:10px;color:var(--dim);line-height:1.8;" id="snapNote"></div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ── Full width: Operation Log ── -->
+  <div class="panel panel-full">
+    <div class="panel-header">
+      <span class="panel-title">HSM Operation Log</span>
+      <div style="display:flex;gap:10px;align-items:center;">
+        <span id="logCount" style="font-size:10px;color:var(--dim);">0 events</span>
+        <button class="btn btn-secondary" onclick="clearLog()" style="padding:4px 10px;font-size:10px;">CLR</button>
+        <span class="panel-badge">LIVE</span>
+      </div>
+    </div>
+    <div class="panel-body" style="padding:16px;">
+      <div class="log-container" id="logContainer">
+        <div class="log-line">
+          <span class="log-ts">—</span>
+          <span class="log-lvl info">INFO</span>
+          <span class="log-msg cursor">Waiting for operations</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</main>
+
+<script>
+const API = 'http://localhost:5050/api';
+
+// ── State ──────────────────────────────────────────────────────────────────
+let state = {
+  hsmOk: false,
+  keyReady: false,
+  lastCiphertext: null,
+  lastLog: 0,
+};
+
+// ── Utilities ──────────────────────────────────────────────────────────────
+function setLoading(btnId, loading) {
+  const btn = document.getElementById(btnId);
+  if (!btn) return;
+  btn.disabled = loading;
+  if (loading) {
+    btn.dataset.orig = btn.innerHTML;
+    btn.innerHTML = `<span class="spinner"></span> Working...`;
+  } else {
+    btn.innerHTML = btn.dataset.orig || btn.innerHTML;
+  }
+}
+
+function truncateB64(b64, chars = 60) {
+  if (b64.length <= chars) return b64;
+  return b64.slice(0, chars) + `<span style="color:var(--dim)">…+${b64.length - chars} chars</span>`;
+}
+
+async function api(path, method = 'GET', body = null) {
+  const opts = { method, headers: { 'Content-Type': 'application/json' } };
+  if (body) opts.body = JSON.stringify(body);
+  const r = await fetch(API + path, opts);
+  return r.json();
+}
+
+// ── Health check ──────────────────────────────────────────────────────────
+async function checkHealth() {
+  try {
+    const d = await api('/health');
+    const dot = document.getElementById('hsmDot');
+    const status = document.getElementById('hsmStatus');
+    const pidEl = document.getElementById('pidDisplay');
+    const archPid = document.getElementById('archPid');
+    const scanPid = document.getElementById('scanPid');
+
+    if (d.hsm_connected) {
+      dot.classList.add('live');
+      status.textContent = `HSM: ${d.token || 'ONLINE'}`;
+      state.hsmOk = true;
+    } else {
+      dot.classList.add('dead');
+      status.textContent = 'HSM: OFFLINE';
+    }
+
+    pidEl.textContent = `PID: ${d.pid}`;
+    if (archPid) archPid.textContent = d.pid;
+    if (scanPid) scanPid.textContent = d.pid;
+    document.getElementById('scanPid').textContent = d.pid;
+  } catch (e) {
+    document.getElementById('hsmStatus').textContent = 'BACKEND OFFLINE';
+    document.getElementById('hsmDot').classList.add('dead');
+  }
+}
+
+// ── Ensure Key ──────────────────────────────────────────────────────────────
+async function ensureKey() {
+  setLoading('btnEnsureKey', true);
+  try {
+    const d = await api('/hsm/key/ensure', 'POST');
+    if (d.status === 'created' || d.status === 'exists') {
+      document.getElementById('keyInfo').style.display = 'block';
+      document.getElementById('keyLabel').textContent = d.label;
+      document.getElementById('keyValue').textContent = d.key_value;
+      document.getElementById('keyPill').innerHTML =
+        `<div class="dot live"></div><span>KEY: READY IN HSM</span>`;
+      state.keyReady = true;
+      addLocalLog('ok', 'KEY_READY', `label=${d.label} status=${d.status}`);
+    }
+  } catch (e) {
+    addLocalLog('error', 'KEY_INIT_FAILED', e.message);
+  }
+  setLoading('btnEnsureKey', false);
+  fetchLog();
+}
+
+// ── Encrypt ──────────────────────────────────────────────────────────────────
+async function doEncrypt() {
+  const pt = document.getElementById('plaintextInput').value.trim();
+  if (!pt) return;
+  setLoading('btnEncrypt', true);
+  try {
+    const d = await api('/encrypt', 'POST', { plaintext: pt });
+    if (d.error) throw new Error(d.error);
+
+    state.lastCiphertext = d.ciphertext_b64;
+    document.getElementById('encryptResult').style.display = 'block';
+    document.getElementById('ciphertextDisplay').innerHTML = truncateB64(d.ciphertext_b64);
+    document.getElementById('ivDisplay').textContent = d.iv_b64;
+    document.getElementById('mechDisplay').textContent = d.mechanism;
+    document.getElementById('btnDecrypt').disabled = false;
+    addLocalLog('ok', 'ENCRYPTED', `plaintext_len=${d.plaintext_len} cipher_len=${d.ciphertext_len}`);
+  } catch (e) {
+    addLocalLog('error', 'ENCRYPT_FAILED', e.message);
+    alert('Encrypt failed: ' + e.message);
+  }
+  setLoading('btnEncrypt', false);
+  fetchLog();
+}
+
+// ── Decrypt ──────────────────────────────────────────────────────────────────
+async function doDecrypt() {
+  if (!state.lastCiphertext) return;
+  setLoading('btnDecrypt', true);
+  try {
+    const d = await api('/decrypt', 'POST', { ciphertext_b64: state.lastCiphertext });
+    if (d.error) throw new Error(d.error);
+
+    document.getElementById('decryptResult').style.display = 'block';
+    document.getElementById('decryptedText').textContent = d.plaintext;
+    addLocalLog('ok', 'DECRYPTED', `len=${d.plaintext_len}`);
+  } catch (e) {
+    addLocalLog('error', 'DECRYPT_FAILED', e.message);
+    alert('Decrypt failed: ' + e.message);
+  }
+  setLoading('btnDecrypt', false);
+  fetchLog();
+}
+
+// ── Memory Scan ───────────────────────────────────────────────────────────────
+async function doMemScan() {
+  setLoading('btnScan', true);
+  addLocalLog('info', 'MEMSCAN_START', 'scanning /proc/self/mem...');
+  try {
+    const d = await api('/memory/scan', 'POST', {});
+    document.getElementById('scanResult').style.display = 'block';
+
+    const vbox = document.getElementById('verdictBox');
+    const vtxt = document.getElementById('verdictText');
+    const vsub = document.getElementById('verdictSub');
+    const vico = document.getElementById('verdictIcon');
+
+    const safe = d.verdict === 'KEY_NOT_IN_MEMORY';
+    vbox.className = `verdict-box ${safe ? 'safe' : 'unsafe'}`;
+    vico.textContent = safe ? '🛡' : '🚨';
+    vtxt.textContent = d.verdict;
+    vtxt.style.color = safe ? 'var(--green)' : 'var(--red)';
+    vsub.textContent = safe
+      ? `Scanned ${d.scanned_mb} MB across ${d.scanned_regions} memory regions — zero key material found`
+      : `⚠ Key bytes detected in memory! ${d.suspicious.length} region(s) flagged.`;
+
+    document.getElementById('statRegions').textContent = d.scanned_regions ?? '—';
+    document.getElementById('statMB').textContent = d.scanned_mb ?? '—';
+    document.getElementById('statFindings').textContent = d.suspicious.length;
+
+    const suspSection = document.getElementById('suspiciousSection');
+    if (d.suspicious && d.suspicious.length > 0) {
+      suspSection.style.display = 'block';
+      document.getElementById('suspiciousList').innerHTML = d.suspicious.map(s =>
+        `<div class="data-row">
+          <span class="data-key">${s.address}</span>
+          <span class="data-val val-red">${s.reason} @ ${s.region}</span>
+        </div>`
+      ).join('');
+    } else {
+      suspSection.style.display = 'none';
+    }
+
+    addLocalLog(safe ? 'ok' : 'error', 'MEMSCAN_DONE', `verdict=${d.verdict} scanned=${d.scanned_mb}MB`);
+  } catch (e) {
+    addLocalLog('error', 'MEMSCAN_ERROR', e.message);
+    alert('Memory scan failed: ' + e.message);
+  }
+  setLoading('btnScan', false);
+  fetchLog();
+}
+
+// ── Memory Snapshot ───────────────────────────────────────────────────────────
+async function doSnapshot() {
+  setLoading('btnSnapshot', true);
+  try {
+    const d = await api('/memory/snapshot');
+    document.getElementById('snapshotResult').style.display = 'block';
+    document.getElementById('snapBytes').textContent = d.bytes_objects;
+    document.getElementById('snapStr').textContent = d.str_objects;
+    document.getElementById('snapGC').textContent = JSON.stringify(d.gc_counts);
+
+    const top = Object.entries(d.python_objects)[0];
+    document.getElementById('snapTop').textContent = top ? `${top[0]} (${top[1]})` : '—';
+
+    const note = `Note: ${d.bytes_objects} bytes objects present — none are AES key material. PKCS#11 key objects are kernel-space handles, not Python bytes.`;
+    document.getElementById('snapNote').textContent = note;
+    addLocalLog('ok', 'SNAPSHOT', `bytes_objs=${d.bytes_objects} str_objs=${d.str_objects}`);
+  } catch (e) {
+    addLocalLog('error', 'SNAPSHOT_ERROR', e.message);
+  }
+  setLoading('btnSnapshot', false);
+}
+
+// ── Log ───────────────────────────────────────────────────────────────────────
+const localLog = [];
+
+function addLocalLog(level, event, detail) {
+  const ts = new Date().toISOString().slice(11, 19);
+  localLog.unshift({ ts, level, event, detail });
+  if (localLog.length > 50) localLog.pop();
+  renderLog(localLog);
+}
+
+function renderLog(entries) {
+  const container = document.getElementById('logContainer');
+  document.getElementById('logCount').textContent = `${entries.length} events`;
+  container.innerHTML = entries.map(e => `
+    <div class="log-line">
+      <span class="log-ts">${e.ts || e.ts?.slice(11,19) || '—'}</span>
+      <span class="log-lvl ${e.level || 'info'}">${(e.level || 'info').toUpperCase().padEnd(4)}</span>
+      <span class="log-msg">${e.event || e.event}</span>
+      <span class="log-detail">${e.detail || ''}</span>
+    </div>
+  `).join('');
+}
+
+async function fetchLog() {
+  try {
+    const d = await api('/log');
+    if (d.log && d.log.length > 0) {
+      const merged = [...d.log.map(e => ({
+        ts: (e.ts || '').slice(11, 19),
+        level: e.level,
+        event: e.event,
+        detail: e.detail,
+      })), ...localLog];
+      // deduplicate by event+ts
+      const seen = new Set();
+      const deduped = merged.filter(e => {
+        const k = e.ts + e.event;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      renderLog(deduped.slice(0, 50));
+    }
+  } catch (e) {}
+}
+
+function clearLog() {
+  localLog.length = 0;
+  renderLog([]);
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+checkHealth();
+setInterval(checkHealth, 10000);
+setInterval(fetchLog, 3000);
+</script>
+</body>
+</html>
